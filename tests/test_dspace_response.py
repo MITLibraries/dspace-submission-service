@@ -169,7 +169,7 @@ def test_log_failed_responses_hook_failure_does_not_propagate(mocked_dspace, cap
     session = requests.Session()
     with log_failed_responses(session, "ctx"):
         hook = session.hooks["response"][0]
-        response = MagicMock(status_code=500)
+        response = MagicMock(status_code=500, ok=False, url="mock://x/api/core/items")
         response.request = None
         type(response).headers = PropertyMock(side_effect=RuntimeError("boom"))
         hook(response)

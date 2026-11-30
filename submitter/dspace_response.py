@@ -14,7 +14,6 @@ TRUNCATION_SUFFIX = "...[truncated]"
 
 EXCLUDED_URL_FRAGMENTS = ("/authn/",)
 
-FAILURE_STATUS_THRESHOLD = 400
 REDACTED = "<redacted>"
 SENSITIVE_REQUEST_HEADERS = frozenset({"authorization", "cookie", "x-xsrf-token"})
 LOGGED_RESPONSE_HEADERS = ("Content-Type", "Retry-After")
@@ -95,9 +94,7 @@ def log_failed_responses(session: "requests.Session", context: str) -> Generator
         **_kwargs: Any,  # noqa: ANN401
     ) -> None:
         try:
-            if response.status_code < FAILURE_STATUS_THRESHOLD or any(
-                f in response.url for f in EXCLUDED_URL_FRAGMENTS
-            ):
+            if response.ok or any(f in response.url for f in EXCLUDED_URL_FRAGMENTS):
                 return
             logger.error(
                 "DSpace request failed [%s]: %s",
