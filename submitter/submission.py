@@ -21,6 +21,7 @@ from submitter.dspace_response import (
     log_failed_responses,
 )
 from submitter.message import validate_message
+from submitter.rate_limit import mount_retry_adapter, raise_on_rate_limit
 
 if TYPE_CHECKING:
     from mypy_boto3_sqs.service_resource import Message
@@ -84,7 +85,7 @@ class Submission:
         logger.debug("Current clients in cache: %s", list(dspace_clients.keys()))
 
         try:
-            with self._log_failures():
+            with self._log_failures(), self._guard_rate_limit():
                 item, bundle = self._submit_item()
             self.result_success_message(item, bundle)
 
@@ -100,6 +101,11 @@ class Submission:
             raise errors.DSpaceTimeoutError(
                 dspace_url, self.result_attributes
             ) from exception
+
+        # DSpace rate limit persisted through all retries, abort
+        except errors.DSpaceRateLimitError:
+            logger.exception("DSpace rate limit retries exhausted, aborting processing")
+            raise
 
         # Unexpected exception, abort
         except Exception:
@@ -144,6 +150,8 @@ class Submission:
             client.auth_request_headers.update(headers)
             client.list_request_headers.update(headers)
             client.session.headers.update(headers)
+
+        mount_retry_adapter(client.session)
 
         authenticated = client.authenticate()
         if not authenticated:
@@ -227,11 +235,17 @@ class Submission:
                 )
                 raise
         elif self.operation == ValidItemOperations.CREATE:
+            item = None
             try:
                 item = self._create_item()
                 bundle = self._create_bundle(item)
                 for bitstream_uri in self.files or []:
                     self._create_bitstream(item, bundle, bitstream_uri)
+            except errors.DSpaceRateLimitError:
+                # no cleanup is attempted, it would be rate limited as well
+                if item is not None:
+                    self._log_rate_limit_abort(item)
+                raise
             except errors.SubmissionError:
                 logger.exception(
                     "Error occurred while creating item with PackageID="
@@ -282,6 +296,8 @@ class Submission:
                     parent=collection.uuid,
                     item=Item(item_data),
                 )
+        except errors.DSpaceRateLimitError:
+            raise
         except Exception as exception:
             raise errors.ItemError(
                 (
@@ -307,6 +323,8 @@ class Submission:
         try:
             with self._capture(DSpaceResponseLabel.CREATE_BUNDLE):
                 bundle = self.client.create_bundle(parent=item, name="ORIGINAL")
+        except errors.DSpaceRateLimitError:
+            raise
         except Exception as exception:
             self.clean_up_partial_success(item)
             raise errors.BundleError(
@@ -339,6 +357,8 @@ class Submission:
                     name=os.path.basename(bitstream_data["BitstreamName"]),
                     path=bitstream_data["FileLocation"],
                 )
+        except errors.DSpaceRateLimitError:
+            raise
         except Exception as exception:
             self.clean_up_partial_success(item)
             raise errors.BitstreamError(
@@ -473,6 +493,8 @@ class Submission:
                         name=os.path.basename(bitstream_uri["BitstreamName"]),
                         path=bitstream_uri["FileLocation"],
                     )
+            except errors.DSpaceRateLimitError:
+                raise
             except Exception:  # noqa: BLE001
                 failed_bitstreams.append(bitstream_uri["BitstreamName"])
                 continue
@@ -627,6 +649,8 @@ class Submission:
         try:
             with self._capture(DSpaceResponseLabel.DELETE_ITEM):
                 response = self.client.delete_dso(item)
+        except errors.DSpaceRateLimitError:
+            raise
         except Exception:
             logger.exception("Failed to delete DSpace item '%s'", identifier)
             response = None
@@ -648,6 +672,24 @@ class Submission:
         )
         context = f"PackageID={package_id} destination={self.destination}"
         return log_failed_responses(self.client.session, context)
+
+    def _guard_rate_limit(self) -> AbstractContextManager[None]:
+        """Raise DSpaceRateLimitError if a 429 persists after all retries."""
+        package_id = self.result_attributes.get("PackageID", {}).get(
+            "StringValue", "unknown"
+        )
+        return raise_on_rate_limit(
+            self.client.session, f"PackageID={package_id} destination={self.destination}"
+        )
+
+    def _log_rate_limit_abort(self, item: Item) -> None:
+        """Log that an item may remain in DSpace because processing was aborted."""
+        logger.error(
+            "Rate limit retries exhausted: item '%s' (uuid %s) may remain partially "
+            "posted in DSpace and may require manual removal",
+            item.handle,
+            item.uuid,
+        )
 
     def _capture(self, label: DSpaceResponseLabel) -> AbstractContextManager[None]:
         """Capture DSpace responses made by the client within this context."""

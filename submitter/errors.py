@@ -123,6 +123,35 @@ class DSpaceTimeoutError(Exception):
         super().__init__(message)
 
 
+class DSpaceRateLimitError(Exception):
+    """Exception raised when DSpace keeps responding with HTTP 429 after all retries.
+
+    This is intentionally not a SubmissionError: like DSpaceTimeoutError, it aborts
+    processing so the SQS message is not deleted and will be redelivered. Because
+    broad `except Exception` blocks surround the DSpace calls, those blocks have an
+    explicit `except DSpaceRateLimitError: raise` clause ahead of them so the error is
+    not turned into an error result and no (also rate limited) cleanup is attempted.
+
+    Args:
+        dspace_url: The URL of the request that was rate limited
+        context: Text identifying the submission (e.g. its PackageID)
+
+    Attributes:
+        message(str): Explanation of the error
+    """
+
+    def __init__(self, dspace_url: str, context: str = ""):
+        message = (
+            f"DSpace request to '{dspace_url}' was still rate limited (HTTP 429) after "
+            f"{CONFIG.rate_limit_max_retries} retries. Aborting DSpace Submission "
+            "Service processing until this can be investigated. The submission message "
+            "was not deleted from the input queue and will be redelivered. NOTE: "
+            "The submission in process when this occurred may have partially published "
+            f"data in DSpace. {context}"
+        ).strip()
+        super().__init__(message)
+
+
 class DSpaceAuthenticationError(Exception):
     """Exception raised due to a failure to authenticate to the DSpace server.
 

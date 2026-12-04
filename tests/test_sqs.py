@@ -5,6 +5,7 @@ import json
 import pytest
 from botocore.exceptions import ClientError
 
+from submitter import errors
 from submitter.sqs import (
     create,
     message_loop,
@@ -132,3 +133,14 @@ def test_verify_returns_false(mocked_sqs, raw_attributes, raw_body):
         MessageBody=json.dumps(raw_body),
     )
     assert verify_sent_message({"body": "a different message body"}, response) is False
+
+
+def test_process_does_not_delete_message_on_rate_limit_error(mocked_sqs, mocked_dspace):
+    mocked_dspace.get("mock://dspace.edu/server/api/pid/find", status_code=429)
+    msgs = retrieve_messages_from_queue("input_queue_with_messages", 0, 0)
+
+    with pytest.raises(errors.DSpaceRateLimitError):
+        process(msgs)
+
+    remaining = retrieve_messages_from_queue("input_queue_with_messages", 0, 0)
+    assert len(remaining) == 10
