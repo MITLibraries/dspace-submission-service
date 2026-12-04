@@ -87,7 +87,7 @@ class Submission:
         try:
             with self._log_failures(), self._guard_rate_limit():
                 item, bundle = self._submit_item()
-            self.result_success_message(item, bundle)
+                self.result_success_message(item, bundle)
 
         # Expected exception, generate error message and continue
         except errors.SubmissionError as exception:
