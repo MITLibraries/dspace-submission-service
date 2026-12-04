@@ -1,3 +1,4 @@
+# ruff: noqa: PLR2004
 from unittest.mock import patch
 
 import pytest
@@ -37,3 +38,18 @@ def test_config_doesnt_configure_sentry_if_dsn_not_present(caplog, monkeypatch):
     monkeypatch.delenv("SENTRY_DSN", raising=False)
     configure_sentry()
     assert "No Sentry DSN found, exceptions will not be sent to Sentry" in caplog.text
+
+
+def test_config_rate_limit_defaults():
+    assert CONFIG.rate_limit_max_retries == 5
+    assert CONFIG.rate_limit_backoff_base_seconds == 120
+    assert CONFIG.rate_limit_max_wait_seconds == 1800
+
+
+def test_config_rate_limit_overrides(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_MAX_RETRIES", "2")
+    monkeypatch.setenv("RATE_LIMIT_BACKOFF_BASE_SECONDS", "30.5")
+    monkeypatch.setenv("RATE_LIMIT_MAX_WAIT_SECONDS", "60")
+    assert CONFIG.rate_limit_max_retries == 2
+    assert CONFIG.rate_limit_backoff_base_seconds == 30.5
+    assert CONFIG.rate_limit_max_wait_seconds == 60
