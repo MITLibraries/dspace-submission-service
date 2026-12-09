@@ -133,8 +133,8 @@ class Submission:
     ) -> DSpaceClient:
         """Create a DSpace client for the submission destination.
 
-        The client is configured with any custom request headers stored in the
-        destination's credentials. This is necessary for DSpace instances that require
+        The client injects headers for all requests, using headers specified in the
+        destination's credentials, as some DSpace instances require
         additional authentication.
 
         The client also has a customized urllib3.Retry adapter for when 429 (rate
