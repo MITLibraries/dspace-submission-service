@@ -85,7 +85,7 @@ class Submission:
         logger.debug("Current clients in cache: %s", list(dspace_clients.keys()))
 
         try:
-            with self._log_failures(), self._guard_rate_limit():
+            with self._log_failures(), self._raise_on_rate_limit():
                 item, bundle = self._submit_item()
                 self.result_success_message(item, bundle)
 
@@ -131,7 +131,15 @@ class Submission:
     def _create_dspace_client(
         self, destination: Literal["DSpace@MIT", "IR-8", "DDC-8"]
     ) -> DSpaceClient:
-        """Create a DSpace client for the submission destination."""
+        """Create a DSpace client for the submission destination.
+
+        The client is configured with any custom request headers stored in the
+        destination's credentials. This is necessary for DSpace instances that require
+        additional authentication.
+
+        The client also has a customized urllib3.Retry adapter for when 429 (rate
+        limited) responses are received.
+        """
         logger.debug(f"Creating DSpace client for destination '{destination}'")
         credentials = CONFIG.get_dspace_credentials(destination)
 
@@ -673,7 +681,7 @@ class Submission:
         context = f"PackageID={package_id} destination={self.destination}"
         return log_failed_responses(self.client.session, context)
 
-    def _guard_rate_limit(self) -> AbstractContextManager[None]:
+    def _raise_on_rate_limit(self) -> AbstractContextManager[None]:
         """Raise DSpaceRateLimitError if a 429 persists after all retries."""
         package_id = self.result_attributes.get("PackageID", {}).get(
             "StringValue", "unknown"
