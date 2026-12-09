@@ -22,6 +22,9 @@ class Config:
         "SKIP_PROCESSING",
         "SQS_ENDPOINT_URL",
         "WARNING_ONLY_LOGGERS",
+        "RATE_LIMIT_MAX_RETRIES",
+        "RATE_LIMIT_BACKOFF_BASE_SECONDS",
+        "RATE_LIMIT_MAX_WAIT_SECONDS",
     )
 
     @property
@@ -67,6 +70,21 @@ class Config:
     def dspace_timeout(self) -> float:
         value = os.getenv("DSPACE_TIMEOUT", "180")
         return float(value)
+
+    @property
+    def rate_limit_max_retries(self) -> int:
+        """Max retries of 429 response; setting to 0 disables."""
+        return int(os.getenv("RATE_LIMIT_MAX_RETRIES", "5"))
+
+    @property
+    def rate_limit_backoff_base_seconds(self) -> float:
+        """Wait before the first retry; doubles with each further retry."""
+        return float(os.getenv("RATE_LIMIT_BACKOFF_BASE_SECONDS", "120"))
+
+    @property
+    def rate_limit_max_wait_seconds(self) -> float:
+        """Maximum wait for a single retry."""
+        return float(os.getenv("RATE_LIMIT_MAX_WAIT_SECONDS", "1800"))
 
     @property
     def skip_processing(self) -> bool:

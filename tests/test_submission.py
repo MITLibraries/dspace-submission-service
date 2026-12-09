@@ -13,6 +13,7 @@ from freezegun import freeze_time
 from requests.exceptions import RequestException
 
 from submitter import errors
+from submitter.rate_limit import DSpaceRetry
 from submitter.submission import Submission, dspace_clients, prettify
 
 
@@ -570,3 +571,120 @@ def test_failure_hook_context_is_per_submission_on_shared_client(
     messages = [r.getMessage() for r in _failure_records(caplog)]
     assert sum("PackageID=pkg-a" in m for m in messages) == 1
     assert sum("PackageID=pkg-b" in m for m in messages) == 1
+
+
+def test_get_dspace_client_mounts_retry_adapter(mocked_dspace):
+    submission = Submission(destination="IR-8", attributes=None, result_queue=None)
+    client = submission.get_dspace_client()
+    adapter = client.session.get_adapter("https://dspace.edu")
+    assert isinstance(adapter.max_retries, DSpaceRetry)
+    assert adapter.max_retries.total == 5  # noqa: PLR2004
+
+
+@patch("submitter.submission.DSpaceClient.create_item")
+def test_create_item_rate_limit_error_not_wrapped(
+    mock_create_item, mocked_dspace, dspace_submission_instance
+):
+    mock_create_item.side_effect = errors.DSpaceRateLimitError("mock://url")
+    with pytest.raises(errors.DSpaceRateLimitError):
+        dspace_submission_instance._create_item()
+
+
+@patch("submitter.submission.DSpaceClient.delete_dso")
+@patch("submitter.submission.DSpaceClient.create_bundle")
+def test_create_bundle_rate_limit_skips_cleanup(
+    mock_create_bundle, mock_delete_dso, dspace_submission_instance
+):
+    mock_create_bundle.side_effect = errors.DSpaceRateLimitError("mock://url")
+    with pytest.raises(errors.DSpaceRateLimitError):
+        dspace_submission_instance._create_bundle(Item({"uuid": "item01"}))
+    mock_delete_dso.assert_not_called()
+
+
+@patch("submitter.submission.DSpaceClient.delete_dso")
+@patch("submitter.submission.DSpaceClient.create_bitstream")
+def test_create_bitstream_rate_limit_skips_cleanup(
+    mock_create_bitstream, mock_delete_dso, dspace_submission_instance
+):
+    mock_create_bitstream.side_effect = errors.DSpaceRateLimitError("mock://url")
+    with pytest.raises(errors.DSpaceRateLimitError):
+        dspace_submission_instance._create_bitstream(
+            Item({"uuid": "item01"}),
+            Bundle({"uuid": "bundle01"}),
+            {"BitstreamName": "a.pdf", "FileLocation": "tests/fixtures/test-file-01.pdf"},
+        )
+    mock_delete_dso.assert_not_called()
+
+
+@patch("submitter.submission.DSpaceClient.create_bitstream")
+def test_upload_new_item_bitstreams_rate_limit_not_swallowed(
+    mock_create_bitstream, dspace_submission_instance
+):
+    mock_create_bitstream.side_effect = errors.DSpaceRateLimitError("mock://url")
+    with pytest.raises(errors.DSpaceRateLimitError):
+        dspace_submission_instance._upload_new_item_bitstreams(
+            Item({"uuid": "item01"}), Bundle({"uuid": "bundle01"})
+        )
+
+
+@patch("submitter.submission.DSpaceClient.delete_dso")
+def test_clean_up_partial_success_rate_limit_not_swallowed(
+    mock_delete_dso, dspace_submission_instance
+):
+    mock_delete_dso.side_effect = errors.DSpaceRateLimitError("mock://url")
+    with pytest.raises(errors.DSpaceRateLimitError):
+        dspace_submission_instance.clean_up_partial_success(Item({"uuid": "item01"}))
+
+
+@patch("submitter.submission.DSpaceClient.delete_dso")
+@patch("submitter.submission.DSpaceClient.create_bundle")
+def test_submit_item_rate_limit_logs_item_and_skips_cleanup(
+    mock_create_bundle,
+    mock_delete_dso,
+    mocked_dspace,
+    dspace_submission_instance,
+    caplog,
+):
+    mock_create_bundle.side_effect = errors.DSpaceRateLimitError("mock://url")
+
+    with pytest.raises(errors.DSpaceRateLimitError):
+        dspace_submission_instance._submit_item()
+
+    mock_delete_dso.assert_not_called()
+    assert "Rate limit retries exhausted: item '0000/item01'" in caplog.text
+
+
+@patch("submitter.submission.DSpaceClient.resolve_identifier_to_dso")
+def test_submit_item_rate_limit_before_item_created_logs_no_item(
+    mock_resolve, dspace_submission_instance, caplog
+):
+    mock_resolve.side_effect = errors.DSpaceRateLimitError("mock://url")
+
+    with pytest.raises(errors.DSpaceRateLimitError):
+        dspace_submission_instance._submit_item()
+
+    assert "Rate limit retries exhausted" not in caplog.text
+
+
+@patch("submitter.submission.DSpaceClient.resolve_identifier_to_dso")
+def test_submit_logs_and_reraises_rate_limit_error(
+    mock_resolve, mocked_dspace, input_message_good_dspace_mit, caplog
+):
+    mock_resolve.side_effect = errors.DSpaceRateLimitError("mock://url")
+    submission = Submission.from_message(input_message_good_dspace_mit)
+
+    with pytest.raises(errors.DSpaceRateLimitError):
+        submission.submit()
+
+    assert "DSpace rate limit retries exhausted, aborting processing" in caplog.text
+
+
+def test_submit_persistent_429_raises_rate_limit_error_not_not_found(
+    mocked_dspace, input_message_good_dspace_mit
+):
+    mocked_dspace.get("mock://dspace.edu/server/api/pid/find", status_code=429)
+    submission = Submission.from_message(input_message_good_dspace_mit)
+
+    with pytest.raises(errors.DSpaceRateLimitError):
+        submission.submit()
+    assert submission.result_message is None  # no error result is generated

@@ -116,6 +116,9 @@ LOG_FILTER=# filters out logs from external libraries, defaults to "true". Can b
 LOG_LEVEL=# level for logging, defaults to INFO. Can be useful to set to DEBUG for more detailed logging
 SKIP_PROCESSING=#Skip ingesting items into DSpace, defaults to "false".
 SQS_ENDPOINT_URL=#URL of the entry point for SQS. Only needed if using Moto for local development. Defaults to None; in `prod`, botocore will automatically construct the appropriate URL to use when communicating with a service.
+RATE_LIMIT_MAX_RETRIES=#Max retries of a DSpace request answered with HTTP 429 (Too Many Requests), defaults to 5. Set to 0 to disable retries. When retries are exhausted, processing aborts and the SQS message is left in the queue.
+RATE_LIMIT_BACKOFF_BASE_SECONDS=#Wait before the first 429 retry, defaults to 120 seconds. The wait doubles with each retry (120, 240, 480, ...). The Retry-After header is logged but not used.
+RATE_LIMIT_MAX_WAIT_SECONDS=#Upper bound for a single wait between 429 retries, defaults to 1800 seconds.
 WARNING_ONLY_LOGGERS=#Comma-separated list of logger names to set as WARNING only, e.g. 'botocore,smart_open,urllib3'.
 ```
 
